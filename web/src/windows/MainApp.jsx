@@ -1474,7 +1474,7 @@ function SettingsPage({ user, notice, reloadUser }) {
   const exportCfg = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
-      version: '1.0.0',
+      version: '1.2.0',
       clientSettings: user.clientSettings,
       examCustomization: user.examCustomization,
       interviewPreference: user.interviewPreference,

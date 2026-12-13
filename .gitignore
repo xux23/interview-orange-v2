@@ -38,3 +38,7 @@ Thumbs.db
 data/.api-token
 data/.keyring
 data/.socket-token
+data/.internal-token
+data/port.txt
+data/overlay.pos.json
+data/backups/

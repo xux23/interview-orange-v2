@@ -1,9 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import { one, all, run } from '../db.js';
 import { fromJson, toJson, nowIso } from '../util.js';
 import { cuid } from '../util.js';
 import { TRPCError } from './errors.js';
 import { reportFor, buildContext } from '../ai/pipeline.js';
+import { config } from '../config.js';
 import { defaultExamCustomization } from './user.js';
 
 const TYPES = ['INTERVIEW', 'MOCK_INTERVIEW', 'JOB_SELECTION', 'RESUME_REVIEW'];
@@ -204,7 +207,7 @@ export default {
     input: z.object({ page: z.number().optional(), pageSize: z.number().optional(), type: z.enum(TYPES).optional() }).passthrough().optional(),
     handler: (input = {}, { user }) => {
       const page = Math.max(1, input.page || 1);
-      const pageSize = Math.min(50, input.pageSize || 20);
+      const pageSize = Math.min(50, Math.max(1, input.pageSize || 20));
       const where = input.type
         ? one('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND type=? AND deleted_at IS NULL', user.id, input.type).n
         : one('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND deleted_at IS NULL', user.id).n;
@@ -287,7 +290,7 @@ export default {
     handler: (input = {}, { user }) => {
       const rows = all(
         `SELECT s.id, s.metadata, s.created_at FROM sessions s WHERE s.user_id=? AND s.status='COMPLETED' AND s.type='MOCK_INTERVIEW'
-         ORDER BY s.created_at DESC LIMIT ?`, user.id, Math.min(50, input.limit || 10),
+         ORDER BY s.created_at DESC LIMIT ?`, user.id, Math.min(50, Math.max(1, input.limit || 10)),
       );
       return rows.map((r) => ({ id: r.id, title: fromJson(r.metadata, {})?.title || '模拟面试', createdAt: r.created_at }));
     },
@@ -345,7 +348,7 @@ export default {
     input: z.object({ page: z.number().optional(), pageSize: z.number().optional() }).passthrough().optional(),
     handler: (input = {}, { user }) => {
       const page = Math.max(1, input.page || 1);
-      const pageSize = Math.min(50, input.pageSize || 20);
+      const pageSize = Math.min(50, Math.max(1, input.pageSize || 20));
       const total = one('SELECT COUNT(*) AS n FROM exam_sessions WHERE user_id=?', user.id).n;
       const rows = all('SELECT * FROM exam_sessions WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?', user.id, pageSize, (page - 1) * pageSize);
       // 双形状：自研 UI 用 items；原版前端用 examSessions + total（bootstrap:54589 实测 r.total）
@@ -384,7 +387,15 @@ export default {
     kind: 'mutation',
     input: z.object({ id: z.string() }).passthrough(),
     handler: ({ id }, { user }) => {
+      const row = one('SELECT id, questions FROM exam_sessions WHERE id=? AND user_id=?', id, user.id);
+      if (!row) throw new TRPCError('笔试记录不存在', 'NOT_FOUND');
       run('DELETE FROM exam_sessions WHERE id=? AND user_id=?', id, user.id);
+      try {
+        for (const q of fromJson(row.questions, []) || []) {
+          const name = q?.screenshot ? path.basename(String(q.screenshot)) : '';
+          if (name) fs.unlinkSync(path.join(config.screenshotsDir, name));
+        }
+      } catch { /* 截图清理失败不影响记录删除 */ }
       return { id, removed: true };
     },
   },

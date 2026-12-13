@@ -44,7 +44,7 @@ export default {
     input: z.object({ page: z.number().optional(), pageSize: z.number().optional(), sort: z.enum(['hot', 'recent']).optional() }).passthrough().optional(),
     handler: (input = {}, { user }) => {
       const page = Math.max(1, input.page || 1);
-      const pageSize = Math.min(50, input.pageSize || 20);
+      const pageSize = Math.min(50, Math.max(1, input.pageSize || 20));
       const order = input.sort === 'recent' ? 'rowid DESC' : 'asked_count DESC';
       const total = one('SELECT COUNT(*) AS n FROM questions').n;
       const rows = all(`SELECT * FROM questions ORDER BY ${order} LIMIT ? OFFSET ?`, pageSize, (page - 1) * pageSize);
@@ -58,7 +58,7 @@ export default {
     handler: (input = {}) => {
       const rows = all('SELECT company, COUNT(*) AS n FROM questions WHERE company IS NOT NULL GROUP BY company ORDER BY n DESC');
       const page = Math.max(1, input.page || 1);
-      const pageSize = Math.min(50, input.pageSize || 20);
+      const pageSize = Math.min(50, Math.max(1, input.pageSize || 20));
       return {
         items: rows.slice((page - 1) * pageSize, page * pageSize).map((r) => ({ name: r.company, questionCount: r.n })),
         total: rows.length, page, pageSize,
@@ -343,7 +343,7 @@ export default {
     input: z.object({ page: z.number().optional(), pageSize: z.number().optional() }).passthrough().optional(),
     handler: (input = {}, { user }) => {
       const page = Math.max(1, input.page || 1);
-      const pageSize = Math.min(50, input.pageSize || 20);
+      const pageSize = Math.min(50, Math.max(1, input.pageSize || 20));
       const rows = all('SELECT * FROM feedbacks WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?', user.id, pageSize, (page - 1) * pageSize);
       const total = one('SELECT COUNT(*) AS n FROM feedbacks WHERE user_id=?', user.id).n;
       const items = rows.map((f) => ({
