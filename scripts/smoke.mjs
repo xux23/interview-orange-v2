@@ -2,9 +2,14 @@
  * 端到端冒烟：tRPC（HTTP）→ 建会话 → Socket 面试流 → /desktop 笔试流 → 报告。
  * 运行：node scripts/smoke.mjs
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { io } from 'socket.io-client';
 import { trpcHeaders, socketAuth } from './lib/local-auth.mjs';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCREENSHOTS = path.join(ROOT, 'data', 'screenshots');
 const BASE = process.env.ML_BASE || 'http://127.0.0.1:8756';
 const results = [];
 const ok = (name, extra = '') => results.push(['PASS', name, extra]);
@@ -124,7 +129,9 @@ async function main() {
   desk.on('exam.reasoning', ({ text }) => reasoning.push(text));
   desk.on('exam.delta', ({ text }) => deltas.push(text));
   let quota = null;
+  let examEnds = 0;
   desk.on('exam.quota', (q) => { quota = q; });
+  desk.on('exam.end', () => { examEnds += 1; });
 
   // 1×1 PNG 假截图
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -136,12 +143,44 @@ async function main() {
   for (let i = 0; i < 60 && deltas.length === 0; i++) await new Promise((r) => setTimeout(r, 200));
   ok('exam.stream', `reasoning=${reasoning.join('').length}字 delta=${deltas.join('').length}字 quota=${quota?.remainingMinutes}`);
   if (!deltas.join('').includes('答案')) fail('exam.answer.format');
+
+  // 第二题：给删除测试准备两张截图。先等第一题的 end，避免事件串台。
+  for (let i = 0; i < 30 && examEnds < 1; i++) await new Promise((r) => setTimeout(r, 100));
+  const endsBefore = examEnds;
+  await new Promise((resolve) => desk.emit('exam.solve', { screenshot: png, sessionId: startAck.data.sessionId, mode: 'quick', customization: { preset: 'reverse-linked-list' }, questionText: '反转链表 2' }, resolve));
+  for (let i = 0; i < 30 && examEnds <= endsBefore; i++) await new Promise((r) => setTimeout(r, 100));
+
   desk.emit('exam.session.complete', { sessionId: startAck.data.sessionId });
   await new Promise((r) => setTimeout(r, 300));
   desk.disconnect();
 
   const examList = await call('examSession.list', 'query', { page: 1, pageSize: 5 }, token);
   ok('examSession.list', `${examList.total} 条记录`);
+
+  // 分页下限：-1 不能变成 SQLite 的不限制
+  const clamped = await call('session.getSessions', 'query', { page: 1, pageSize: -1 }, token);
+  if (clamped.pageSize !== 1) fail('pageSizeClamp', `pageSize=${clamped.pageSize}`);
+  else ok('pageSizeClamp', 'pageSize=1');
+
+  // 删除笔试记录：先删一张截图模拟启动清理，剩余截图也必须删掉
+  const examDetail = await call('examSession.detail', 'query', { id: startAck.data.sessionId }, token);
+  const shots = (examDetail.questions || []).map((q) => q.screenshot).filter(Boolean);
+  if (shots.length < 2) {
+    fail('examSession.remove.screenshot', `只有 ${shots.length} 张截图，无法测试缺失文件`);
+  } else {
+    const files = shots.map((s) => path.join(SCREENSHOTS, path.basename(s)));
+    if (!files.every((f) => fs.existsSync(f))) {
+      fail('examSession.remove.screenshot', '截图文件不完整');
+    } else {
+      fs.unlinkSync(files[0]);
+      await call('examSession.remove', 'mutation', { id: startAck.data.sessionId }, token);
+      if (fs.existsSync(files[1])) fail('examSession.remove.screenshot', '缺失第一张后剩余截图未清理');
+      else ok('examSession.remove.screenshot', `已清理 ${shots.length} 张`);
+      const again = await call('examSession.remove', 'mutation', { id: startAck.data.sessionId }, token);
+      if (again?.removed) ok('examSession.remove.idempotent', '重复删除返回成功');
+      else fail('examSession.remove.idempotent');
+    }
+  }
 
   const bad = results.filter((r) => r[0] === 'FAIL');
   console.log('');

@@ -388,12 +388,12 @@ export default {
     input: z.object({ id: z.string() }).passthrough(),
     handler: ({ id }, { user }) => {
       const row = one('SELECT id, questions FROM exam_sessions WHERE id=? AND user_id=?', id, user.id);
-      if (!row) throw new TRPCError('笔试记录不存在', 'NOT_FOUND');
+      if (!row) return { id, removed: true };
       run('DELETE FROM exam_sessions WHERE id=? AND user_id=?', id, user.id);
       try {
         for (const q of fromJson(row.questions, []) || []) {
           const name = q?.screenshot ? path.basename(String(q.screenshot)) : '';
-          if (name) fs.unlinkSync(path.join(config.screenshotsDir, name));
+          if (name) fs.rmSync(path.join(config.screenshotsDir, name), { force: true });
         }
       } catch { /* 截图清理失败不影响记录删除 */ }
       return { id, removed: true };
